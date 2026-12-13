@@ -20,6 +20,10 @@ int dm_pad_scale(void);   // 80, 100 or 120 (percent)
 void dm_pad_scale_set(int pct);
 int dm_pad_opacity(void);   // 25, 50, 75 or 100 (percent)
 void dm_pad_opacity_set(int pct);
+int dm_pad_inset(void);   // 0, 5, 10, 15 or 20 (percent of the width): the side controls moved toward the middle (landscape layout only)
+void dm_pad_inset_set(int pct);
+int dm_pad_lift(void);   // 0, 5, 10, 15 or 20 (percent of the height): the stick, D-pad and A / B / X / Y moved up (landscape layout only)
+void dm_pad_lift_set(int pct);
 bool dm_pad_custom_changed(void);   // any touch customization differs from default
 void dm_pad_custom_reset(void);   // restores all touch customizations to defaults
 void dm_gamepad_touch_feedback(bool on);   // DM_TOUCH_HAPTICS

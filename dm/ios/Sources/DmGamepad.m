@@ -7,6 +7,9 @@
 //     the left stick in the bottom-left corner (fixed ring, tilt measured from the ring centre, small dead zone), the D-pad inward of and below the left stick (8-way; when the left stick is hidden in Touch controls, the D-pad moves into the bottom-left thumb spot and expands to match the left stick's size),
 //     the A (right) B (bottom) X (top) Y (left) diamond in the bottom-right corner (sliding a finger between keys switches keys), and a right stick that is not drawn (a touch landing in the right third of the screen on no control holds it: centred where it lands, the centre dragged along once the finger passes the stick radius).
 //     Left stick, D-pad, Right stick and L3 / R3 are all on by default and individually toggleable in the in-game Touch controls menu.
+//     Inset and Lift (the same menu, 0 by default) move the controls off the edges: Inset slides the left group (stick, D-pad, ZL, L, L3) and the right group (diamond, ZR, R, R3) toward the middle by the same share of the
+//     width, Lift raises the stick, D-pad and diamond by a share of the height. Both come from the one placement method of each control, so a control's drawn shape, its hit area and the menu button's overlap test move together.
+//     They apply to the landscape layout only: in a separated layout (the Duo's folded halves, portrait) the controls already fill their own lower area, so Inset and Lift do nothing there.
 //   Touch-down ownership: the menu button where it is nearer than a locked key (a view of its own, DmMenuButton), locked keys next (shoulders, − / +, L3 / R3), then whichever of the diamond, the D-pad and the left stick has the smallest distance / grab radius (the left stick's grab circle borders the D-pad),
 //     then the right stick for a touch in the right third.
 //   Everything hugs the edges and corners to leave the picture room; controls sit over the picture, one CAShapeLayer each: a press only swaps the fill, a stick only moves its knob, nothing redraws the whole screen.
@@ -218,6 +221,8 @@ static NSString *const k_swap_face_key = @"DmPadSwapFace";   // NSUserDefaults: 
 static NSString *const k_show_key = @"DmPadShow";            // NSUserDefaults: 4 ints [ls, dpad, rs, l3r3], 1 = shown (default), 0 = hidden
 static NSString *const k_scale_key = @"DmPadScale";          // NSUserDefaults: 80, 100 (absent), or 120 (percent)
 static NSString *const k_opacity_key = @"DmPadOpacity";      // NSUserDefaults: 25, 50, 75, or 100 (absent) (percent)
+static NSString *const k_inset_key = @"DmPadInset";          // NSUserDefaults: 5, 10, 15 or 20 (percent of the width; 0 = absent)
+static NSString *const k_lift_key = @"DmPadLift";            // NSUserDefaults: 5, 10, 15 or 20 (percent of the height; 0 = absent)
 enum { P_LSTICK = 0, P_DPAD, P_RSTICK, P_L3R3, P_N };        // toggleable touch controls (all on by default)
 int dm_opmode(void);   // hle_oe.c: 0 = handheld
 
@@ -276,6 +281,7 @@ static int cp_handle_key(GCKeyCode code, BOOL pressed);   // Controller applet p
     BOOL _swapFace;                                // A/B and X/Y swapped on the touch diamond
     BOOL _hidden[P_N];                             // hidden touch controls (all shown by default)
     int _padScale, _padOpacity;                    // controls size (80/100/120 %) and opacity (25/50/75/100 %)
+    int _padInset, _padLift;                       // controls moved toward the middle (% of the width) and up (% of the height), 0...20 in steps of 5
     UIColor *_cIdle, *_cOn, *_cLine, *_cRingFill, *_cText, *_cTextOn;   // opacity-scaled leaf layer colors (keeps _controls.opacity == 1)
 }
 
@@ -300,6 +306,7 @@ static BOOL isExactInt(id value, int *out) {
 }
 static BOOL validScale(int pct) { return pct == 80 || pct == 100 || pct == 120; }
 static BOOL validOpacity(int pct) { return pct == 25 || pct == 50 || pct == 75 || pct == 100; }
+static BOOL validShift(int pct) { return pct >= 0 && pct <= 20 && pct % 5 == 0; }
 static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     if (!value.length) return NO;
     double x = 0, y = 0; char extra = 0;
@@ -345,7 +352,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
         _menu.tintColor = k_text; _menu.accessibilityLabel = @"Menu";
         const char *ignoreSaved = getenv("DM_SAVED_CHOICES");
         _ignoreSaved = ignoreSaved && !strcmp(ignoreSaved, "0");
-        _padScale = 100; _padOpacity = 100;
+        _padScale = 100; _padOpacity = 100; _padInset = 0; _padLift = 0;
         CGPoint savedPos = CGPointZero;
         if (!_ignoreSaved && parseMenuPosition([NSUserDefaults.standardUserDefaults stringForKey:k_menu_position_key], &savedPos)) {
             _menuPosition = savedPos;
@@ -405,8 +412,10 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
 - (BOOL)swapFace { return _swapFace; }
 - (int)padScale { return _padScale; }
 - (int)padOpacity { return _padOpacity; }
+- (int)padInset { return _padInset; }
+- (int)padLift { return _padLift; }
 - (BOOL)customChanged {
-    if (_swapFace || _padScale != 100 || _padOpacity != 100) return YES;
+    if (_swapFace || _padScale != 100 || _padOpacity != 100 || _padInset != 0 || _padLift != 0) return YES;
     for (int c = 0; c < P_N; c++) if (_hidden[c]) return YES;
     return NO;
 }
@@ -421,6 +430,12 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     id op = [d objectForKey:k_opacity_key];
     int opi = 0;
     if (isExactInt(op, &opi) && validOpacity(opi)) _padOpacity = opi;
+    id ins = [d objectForKey:k_inset_key];
+    int insi = 0;
+    if (isExactInt(ins, &insi) && validShift(insi)) _padInset = insi;
+    id lf = [d objectForKey:k_lift_key];
+    int lfi = 0;
+    if (isExactInt(lf, &lfi) && validShift(lfi)) _padLift = lfi;
     NSArray *show = [d arrayForKey:k_show_key];
     if (show.count == P_N) {
         BOOL h[P_N] = {NO};
@@ -487,6 +502,26 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     }
     [self setNeedsLayout];
 }
+- (void)setPadInset:(int)pct {
+    if (!validShift(pct) || _padInset == pct) return;
+    [self reset];
+    _padInset = pct;
+    if (!_ignoreSaved) {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if (pct == 0) [d removeObjectForKey:k_inset_key]; else [d setInteger:pct forKey:k_inset_key];
+    }
+    [self setNeedsLayout];
+}
+- (void)setPadLift:(int)pct {
+    if (!validShift(pct) || _padLift == pct) return;
+    [self reset];
+    _padLift = pct;
+    if (!_ignoreSaved) {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if (pct == 0) [d removeObjectForKey:k_lift_key]; else [d setInteger:pct forKey:k_lift_key];
+    }
+    [self setNeedsLayout];
+}
 - (void)setPadOpacity:(int)pct {
     if (!validOpacity(pct) || _padOpacity == pct) return;
     _padOpacity = pct;
@@ -500,10 +535,10 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     [self reset];
     _swapFace = NO;
     memset(_hidden, 0, sizeof _hidden);
-    _padScale = 100; _padOpacity = 100;
+    _padScale = 100; _padOpacity = 100; _padInset = 0; _padLift = 0;
     if (!_ignoreSaved) {
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-        for (NSString *k in @[k_swap_face_key, k_show_key, k_scale_key, k_opacity_key]) [d removeObjectForKey:k];
+        for (NSString *k in @[k_swap_face_key, k_show_key, k_scale_key, k_opacity_key, k_inset_key, k_lift_key]) [d removeObjectForKey:k];
     }
     [self applyOpacity]; [self applyLayout]; [self setNeedsLayout];
 }
@@ -563,6 +598,23 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     return base * (_padScale / 100.0);   // 1 = 430 points tall (iPhone Pro Max landscape) at 100%
 }
 static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPointMake(right ? CGRectGetMaxX(s) - dx : CGRectGetMinX(s) + dx, y); }
+// Inset: how far the side groups move toward the middle, in points. The share of the width the player picked, held back so the two groups, the top row and − / + never overlap on a narrow screen.
+- (CGFloat)insetShift {
+    if (_layout.separated || _padInset == 0) return 0;
+    CGFloat u = self.u, want = self.bounds.size.width * _padInset / 100.0;
+    CGFloat left = self.leftStickOn && self.dpadOn ? K_LOW_X + K_DPAD_R : K_STICK_X + K_STICK_R;   // the left group's inner edge from the screen edge, in u
+    CGFloat bottomRoom = (self.corner.size.width - (left + K_FACE_X + K_FACE_GAP + K_FACE_R + 8) * u) / 2;
+    CGFloat top = self.stickClicksOn ? K_CLICK_X + K_CLICK_R : K_ZL_X + K_ZL_R;
+    CGFloat topRoom = self.safe.size.width / 2 - (K_PILL_DX + K_PILL_W / 2 + 6 + top) * u;
+    return MAX(0, MIN(want, MIN(bottomRoom, topRoom)));
+}
+// Lift: how far the stick, D-pad and diamond rise, in points; held back so they stay below the shoulder keys
+- (CGFloat)liftShift {
+    if (_layout.separated || _padLift == 0) return 0;
+    CGFloat u = self.u, want = self.bounds.size.height * _padLift / 100.0;
+    CGFloat room = CGRectGetMaxY(self.corner) - (K_PAD_Y + K_STICK_R) * u - (CGRectGetMinY(self.safe) + (K_L_Y + K_L_R + 8) * u);
+    return MAX(0, MIN(want, room));
+}
 - (BOOL)portraitControls { return _layout.separated && self.bounds.size.height > self.bounds.size.width; }
 - (CGPoint)portraitThumbCenter:(BOOL)right {
     CGRect s = self.safe;
@@ -572,7 +624,7 @@ static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPoint
 - (CGPoint)faceCenter { CGRect s = self.corner; CGFloat u = self.u;
     if (self.portraitControls) return [self portraitThumbCenter:YES];
     CGFloat edge = _layout.separated ? self.faceGap + self.faceHitR : 0;
-    return side(s, 1, MAX(K_FACE_X * u, edge), CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge)); }
+    return side(s, 1, MAX(K_FACE_X * u, edge) + self.insetShift, CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge) - self.liftShift); }
 - (CGFloat)faceGap { return K_FACE_GAP * self.u; }
 - (CGFloat)faceR { return K_FACE_R * self.u; }
 - (CGFloat)faceHitR { return MAX(self.faceR * 1.25, _layout.separated ? 22 : 0); }
@@ -586,7 +638,7 @@ static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPoint
         return p;
     }
     CGRect s = self.corner;
-    return side(s, 0, K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u);
+    return side(s, 0, K_STICK_X * self.u + self.insetShift, CGRectGetMaxY(s) - K_PAD_Y * self.u - self.liftShift);
 }
 - (CGPoint)stickCentre:(int)i { return i ? _rCentre : self.stickHome; }
 - (CGFloat)stickR:(int)i { return (i ? K_RSTICK_R : K_STICK_R) * self.u; }
@@ -599,17 +651,17 @@ static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPoint
     }
     if (!self.leftStickOn) return self.stickHome;   // D-pad-only: sit in the bottom-left thumb corner
     CGRect s = self.corner; CGFloat u = self.u;
-    return side(s, 0, K_LOW_X * u, CGRectGetMaxY(s) - K_LOW_Y * u);
+    return side(s, 0, K_LOW_X * u + self.insetShift, CGRectGetMaxY(s) - K_LOW_Y * u - self.liftShift);
 }
 - (CGFloat)dpadR { return (self.leftStickOn ? K_DPAD_R : K_STICK_R) * self.u; }
 static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
 static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
 - (CGPoint)dropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
     CGFloat edge = _layout.separated ? 22 : 0;
-    return side(s, b == B_ZR || b == B_R, MAX((z ? K_ZL_X : K_L_X) * u, edge), CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge)); }
+    return side(s, b == B_ZR || b == B_R, MAX((z ? K_ZL_X : K_L_X) * u, edge) + self.insetShift, CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge)); }
 - (CGFloat)dropR:(int)b { return (b == B_ZL || b == B_ZR ? K_ZL_R : K_L_R) * self.u; }
 - (CGPoint)clickCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; CGFloat edge = _layout.separated ? 22 : 0;
-    return side(s, b == B_RS, MAX(K_CLICK_X * u, edge), CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge)); }
+    return side(s, b == B_RS, MAX(K_CLICK_X * u, edge) + self.insetShift, CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge)); }
 - (CGRect)pillRect:(int)b { CGRect s = self.safe; CGFloat u = self.u, w = K_PILL_W * u, h = K_PILL_H * u;
     CGPoint c = CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? K_PILL_DX : -K_PILL_DX) * u, CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0));   // − on the left, + on the right
     return CGRectMake(c.x - w / 2, c.y - h / 2, w, h); }
@@ -1435,6 +1487,10 @@ int dm_pad_scale(void) { return g_view ? [g_view padScale] : 100; }
 void dm_pad_scale_set(int pct) { [g_view setPadScale:pct]; }
 int dm_pad_opacity(void) { return g_view ? [g_view padOpacity] : 100; }
 void dm_pad_opacity_set(int pct) { [g_view setPadOpacity:pct]; }
+int dm_pad_inset(void) { return g_view ? [g_view padInset] : 0; }
+void dm_pad_inset_set(int pct) { [g_view setPadInset:pct]; }
+int dm_pad_lift(void) { return g_view ? [g_view padLift] : 0; }
+void dm_pad_lift_set(int pct) { [g_view setPadLift:pct]; }
 bool dm_pad_custom_changed(void) { return g_view && [g_view customChanged]; }
 void dm_pad_custom_reset(void) { [g_view resetCustomPrefs]; }
 void dm_gamepad_active(void) {   // On become active: motion_apple.h, Switch 2 transport

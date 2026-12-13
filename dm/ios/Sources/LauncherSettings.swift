@@ -65,7 +65,7 @@ final class LauncherModel: ObservableObject {
     @Published var values: [String: String] = [:]
     @Published private(set) var padPrefsChanged = false
 
-    private static let padPrefKeys = ["DmMenuPosition", "DmPadSwapFace", "DmPadShow", "DmPadScale", "DmPadOpacity"]
+    private static let padPrefKeys = ["DmMenuPosition", "DmPadSwapFace", "DmPadShow", "DmPadScale", "DmPadOpacity", "DmPadInset", "DmPadLift"]
     private let defaults: UserDefaults
     private var clearPadPrefsOnApply = false
 

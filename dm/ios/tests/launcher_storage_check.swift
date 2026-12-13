@@ -128,12 +128,14 @@ private func gzipTest(_ text: String) -> Data {
         d.set([0, 1, 1, 1], forKey: "DmPadShow")
         d.set(120, forKey: "DmPadScale")
         d.set(50, forKey: "DmPadOpacity")
+        d.set(10, forKey: "DmPadInset")
+        d.set(5, forKey: "DmPadLift")
         let padCustomModel = LauncherModel(file.settings, defaults: d)
         expect(padCustomModel.changed, "saved touch-control customizations enable Reset to Tested Defaults")
         padCustomModel.reset()
         expect(!padCustomModel.changed && d.object(forKey: "DmPadScale") as? Int == 120, "Reset alone keeps touch-control customizations until Play")
         padCustomModel.apply()
-        for key in ["DmPadSwapFace", "DmPadShow", "DmPadScale", "DmPadOpacity"] {
+        for key in ["DmPadSwapFace", "DmPadShow", "DmPadScale", "DmPadOpacity", "DmPadInset", "DmPadLift"] {
             expect(d.object(forKey: key) == nil, "Play after Reset clears \(key)")
         }
         d.set(80, forKey: "DmPadScale")

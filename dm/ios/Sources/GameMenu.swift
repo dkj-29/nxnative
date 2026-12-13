@@ -86,6 +86,16 @@ private func touchControlsMenu() -> UIMenu {
         UIAction(title: "\(pct)%", state: curOpacity == pct ? .on : .off) { _ in dm_pad_opacity_set(Int32(pct)) }
     }
     let opacity = UIMenu(title: "Opacity", options: .singleSelection, children: opacities)
+    let curInset = dm_pad_inset()
+    let insets = [0, 5, 10, 15, 20].map { pct in
+        UIAction(title: "\(pct)%", state: curInset == pct ? .on : .off) { _ in dm_pad_inset_set(Int32(pct)) }
+    }
+    let inset = UIMenu(title: "Inset", options: .singleSelection, children: insets)
+    let curLift = dm_pad_lift()
+    let lifts = [0, 5, 10, 15, 20].map { pct in
+        UIAction(title: "\(pct)%", state: curLift == pct ? .on : .off) { _ in dm_pad_lift_set(Int32(pct)) }
+    }
+    let lift = UIMenu(title: "Lift", options: .singleSelection, children: lifts)
     let swapOn = dm_pad_swap_face()
     let swap = UIAction(title: "Swap A/B and X/Y", state: swapOn ? .on : .off) { _ in dm_pad_swap_face_set(!swapOn) }
     let toggles = [(Int32(0), "Left stick"), (Int32(1), "D-pad"), (Int32(2), "Right stick"), (Int32(3), "L3 / R3")].map { id, title in
@@ -93,7 +103,7 @@ private func touchControlsMenu() -> UIMenu {
         return UIAction(title: title, state: on ? .on : .off) { _ in dm_pad_control_set(id, !on) }
     }
     var groups: [UIMenuElement] = [
-        UIMenu(options: .displayInline, children: [size, opacity]),
+        UIMenu(options: .displayInline, children: [size, opacity, inset, lift]),
         UIMenu(options: .displayInline, children: [swap] + toggles)
     ]
     if dm_pad_custom_changed() {

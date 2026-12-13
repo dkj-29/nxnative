@@ -284,7 +284,7 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     self.savedMenuPosition = [defaults objectForKey:@"DmMenuPosition"];
     [defaults removeObjectForKey:@"DmMenuPosition"];
     NSMutableDictionary *savedCustom = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity"]) {
+    for (NSString *key in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity", @"DmPadInset", @"DmPadLift"]) {
         id val = [defaults objectForKey:key];
         if (val) savedCustom[key] = val;
         [defaults removeObjectForKey:key];
@@ -302,7 +302,7 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     else [defaults removeObjectForKey:@"DmPadLayout"];
     if (self.savedMenuPosition) [defaults setObject:self.savedMenuPosition forKey:@"DmMenuPosition"];
     else [defaults removeObjectForKey:@"DmMenuPosition"];
-    for (NSString *key in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity"]) {
+    for (NSString *key in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity", @"DmPadInset", @"DmPadLift"]) {
         id val = self.savedPadCustom[key];
         if (val) [defaults setObject:val forKey:key];
         else [defaults removeObjectForKey:key];
@@ -2562,7 +2562,7 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     XCTAssertFalse(dm_pad_swap_face());
     XCTAssertTrue(dm_pad_control_shown(0) && dm_pad_control_shown(3));
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    for (NSString *k in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity"]) XCTAssertNil([defaults objectForKey:k]);
+    for (NSString *k in @[@"DmPadSwapFace", @"DmPadShow", @"DmPadScale", @"DmPadOpacity", @"DmPadInset", @"DmPadLift"]) XCTAssertNil([defaults objectForKey:k]);
 
     // Malformed or legacy UserDefaults values are safely ignored.
     [defaults setObject:@YES forKey:@"DmPadScale"];
@@ -2592,6 +2592,112 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     unsetenv("DM_SAVED_CHOICES");
     XCTAssertEqualObjects([defaults objectForKey:@"DmPadScale"], @120);
     XCTAssertEqualObjects([defaults objectForKey:@"DmPadOpacity"], @50);
+}
+
+- (void)testControlsInsetAndLiftMoveShapesAndHitAreasTogether {
+    CGRect bounds = CGRectMake(0, 0, 844, 390);
+    DmLayout layout = dm_layout(bounds, UIEdgeInsetsZero, NO, CGRectNull, DM_PICTURE_16_9);
+    UIView *pad = [self attachedPadForBounds:bounds layout:layout];
+    NSArray<NSString *> *leftNames = @[@"ZL", @"L", @"L3"], *rightNames = @[@"A", @"B", @"X", @"Y", @"ZR", @"R", @"R3"];
+    NSMutableDictionary<NSString *, NSValue *> *base = [NSMutableDictionary dictionary];
+    for (NSString *n in [leftNames arrayByAddingObjectsFromArray:rightNames]) base[n] = [NSValue valueWithCGPoint:[self controlCenterNamed:n inPad:pad]];
+    CGRect baseDpad = [self dpadBoundsInPad:pad];
+    XCTAssertEqual(dm_pad_inset(), 0);
+    XCTAssertEqual(dm_pad_lift(), 0);
+
+    // Inset moves both groups toward the middle by the same share of the width: drawn shapes and touch areas alike.
+    dm_pad_inset_set(10);
+    [pad layoutIfNeeded];
+    XCTAssertEqual(dm_pad_inset(), 10);
+    CGFloat shift = 0.1 * bounds.size.width;
+    for (NSString *n in leftNames) {
+        CGPoint was = base[n].CGPointValue, now = [self controlCenterNamed:n inPad:pad];
+        XCTAssertEqualWithAccuracy(now.x, was.x + shift, 0.5, @"%@ moves right", n);
+        XCTAssertEqualWithAccuracy(now.y, was.y, 0.5, @"%@ keeps its height", n);
+    }
+    for (NSString *n in rightNames) {
+        CGPoint was = base[n].CGPointValue, now = [self controlCenterNamed:n inPad:pad];
+        XCTAssertEqualWithAccuracy(now.x, was.x - shift, 0.5, @"%@ moves left", n);
+        XCTAssertEqualWithAccuracy(now.y, was.y, 0.5, @"%@ keeps its height", n);
+    }
+    XCTAssertEqualWithAccuracy(CGRectGetMidX([self dpadBoundsInPad:pad]), CGRectGetMidX(baseDpad) + shift, 0.5);
+    [self assertButton:DM_BTN_A at:[self controlCenterNamed:@"A" inPad:pad] onPad:pad time:1];
+    [self assertButton:DM_BTN_ZL at:[self controlCenterNamed:@"ZL" inPad:pad] onPad:pad time:2];
+    [self assertButton:DM_BTN_R at:[self controlCenterNamed:@"R" inPad:pad] onPad:pad time:3];
+    DuoFakeTouch *oldZL = [self touchAt:base[@"ZL"].CGPointValue time:4];
+    [self beginTouches:@[oldZL] onPad:pad];
+    XCTAssertEqual(duo_harness_input().buttons & DM_BTN_ZL, 0u, @"The old ZL spot no longer presses ZL");
+    [self endTouches:@[oldZL] onPad:pad cancelled:NO];
+
+    // Lift raises the stick, D-pad and diamond and leaves the shoulder keys at the top.
+    dm_pad_inset_set(0);
+    dm_pad_lift_set(5);
+    [pad layoutIfNeeded];
+    for (NSString *n in @[@"A", @"B", @"X", @"Y"]) {
+        CGPoint was = base[n].CGPointValue, now = [self controlCenterNamed:n inPad:pad];
+        XCTAssertEqualWithAccuracy(now.y, was.y - 0.05 * bounds.size.height, 0.5, @"%@ rises", n);
+        XCTAssertEqualWithAccuracy(now.x, was.x, 0.5);
+    }
+    XCTAssertEqualWithAccuracy(CGRectGetMidY([self dpadBoundsInPad:pad]), CGRectGetMidY(baseDpad) - 0.05 * bounds.size.height, 0.5);
+    XCTAssertEqualWithAccuracy([self controlCenterNamed:@"ZL" inPad:pad].y, base[@"ZL"].CGPointValue.y, 0.5);
+    [self assertButton:DM_BTN_B at:[self controlCenterNamed:@"B" inPad:pad] onPad:pad time:5];
+
+    // Saved like Size and Opacity: absent at 0, cleared by Reset, bad values ignored.
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    XCTAssertEqualObjects([defaults objectForKey:@"DmPadLift"], @5);
+    XCTAssertNil([defaults objectForKey:@"DmPadInset"]);
+    dm_pad_inset_set(7);   // unsupported value is ignored
+    XCTAssertEqual(dm_pad_inset(), 0);
+    dm_pad_inset_set(15);
+    XCTAssertTrue(dm_pad_custom_changed());
+    dm_pad_custom_reset();
+    [pad layoutIfNeeded];
+    XCTAssertFalse(dm_pad_custom_changed());
+    XCTAssertEqual(dm_pad_inset(), 0);
+    XCTAssertEqual(dm_pad_lift(), 0);
+    XCTAssertNil([defaults objectForKey:@"DmPadInset"]);
+    XCTAssertNil([defaults objectForKey:@"DmPadLift"]);
+    for (NSString *n in [leftNames arrayByAddingObjectsFromArray:rightNames]) {
+        CGPoint was = base[n].CGPointValue, now = [self controlCenterNamed:n inPad:pad];
+        XCTAssertEqualWithAccuracy(now.x, was.x, 0.5, @"Defaults leave %@ where it was", n);
+        XCTAssertEqualWithAccuracy(now.y, was.y, 0.5);
+    }
+    XCTAssertTrue(CGRectEqualToRect([self dpadBoundsInPad:pad], baseDpad));
+    [defaults setObject:@7 forKey:@"DmPadInset"];
+    [defaults setObject:@"20" forKey:@"DmPadLift"];
+    UIView *clean = [self padForLayout:layout bounds:bounds];
+    (void)clean;
+    XCTAssertEqual(dm_pad_inset(), 0);
+    XCTAssertEqual(dm_pad_lift(), 0);
+    [defaults removeObjectForKey:@"DmPadInset"];
+    [defaults removeObjectForKey:@"DmPadLift"];
+
+    // A narrow screen holds the inset back so the two groups never overlap: the D-pad stays left of the diamond.
+    CGRect narrow = CGRectMake(0, 0, 560, 390);
+    DmLayout narrowLayout = dm_layout(narrow, UIEdgeInsetsZero, NO, CGRectNull, DM_PICTURE_16_9);
+    UIView *narrowPad = [self attachedPadForBounds:narrow layout:narrowLayout];
+    CGPoint zlBefore = [self controlCenterNamed:@"ZL" inPad:narrowPad];
+    dm_pad_inset_set(20);
+    [narrowPad layoutIfNeeded];
+    CGFloat held = [self controlCenterNamed:@"ZL" inPad:narrowPad].x - zlBefore.x;
+    XCTAssertGreaterThan(held, 0);
+    XCTAssertLessThan(held, 0.2 * narrow.size.width - 1, @"The inset is limited on a narrow screen");
+    XCTAssertLessThan(CGRectGetMaxX([self dpadBoundsInPad:narrowPad]), CGRectGetMinX([self controlPathBoundsNamed:@"Y" inPad:narrowPad]));
+    XCTAssertLessThan([self controlCenterNamed:@"L3" inPad:narrowPad].x, [self controlCenterNamed:@"−" inPad:narrowPad].x);
+
+    // A separated layout (portrait here) ignores both: its controls already fill the lower area.
+    dm_pad_custom_reset();
+    CGRect portrait = CGRectMake(0, 0, 390, 844);
+    DmLayout sep = [self portraitControlLayoutForBounds:portrait insets:UIEdgeInsetsMake(59, 0, 34, 0) division:CGRectNull];
+    UIView *portraitPad = [self padForLayout:sep bounds:portrait];
+    CGPoint aBefore = [self controlCenterNamed:@"A" inPad:portraitPad], zlPortrait = [self controlCenterNamed:@"ZL" inPad:portraitPad];
+    dm_pad_inset_set(20);
+    dm_pad_lift_set(20);
+    [portraitPad layoutIfNeeded];
+    XCTAssertEqualWithAccuracy([self controlCenterNamed:@"A" inPad:portraitPad].x, aBefore.x, 0.5);
+    XCTAssertEqualWithAccuracy([self controlCenterNamed:@"A" inPad:portraitPad].y, aBefore.y, 0.5);
+    XCTAssertEqualWithAccuracy([self controlCenterNamed:@"ZL" inPad:portraitPad].x, zlPortrait.x, 0.5);
+    dm_pad_custom_reset();
 }
 
 @end
